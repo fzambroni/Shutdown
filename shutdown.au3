@@ -1,8 +1,8 @@
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_UseUpx=n
 #AutoIt3Wrapper_Res_CompanyName=Fabricio Zambroni
-#AutoIt3Wrapper_Res_Fileversion=4.1.2.1
-#AutoIt3Wrapper_Res_ProductVersion=4.1.2.1
+#AutoIt3Wrapper_Res_Fileversion=4.1.2.2
+#AutoIt3Wrapper_Res_ProductVersion=4.1.2.2
 #AutoIt3Wrapper_Res_LegalCopyright=Copyright © 2026 Fabricio Zambroni
 #AutoIt3Wrapper_Icon=shutdown.ico
 #AutoIt3Wrapper_Res_Description=Shutdown
@@ -175,7 +175,7 @@ GUISetState(@SW_HIDE, $g_ahNotify[0])
 ; Layout:  Left column = controls (10..268)  |  Right column = history (274..338)
 ; =============================================================================
 ;~ Global $Form_Main = GUICreate("Time Control", 348, 282, -1, -1)
-Global $Form_Main = GUICreate("Time Control", 348, 320, -1, -1)
+Global $Form_Main = GUICreate("Shutdown", 348, 320, -1, -1)
 GUISetBkColor($COLOR_BK_DEFAULT, $Form_Main) ; Windows default gray (theme-aware)
 
 ; --- Update Button ---
