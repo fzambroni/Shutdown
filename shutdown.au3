@@ -1,8 +1,8 @@
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_UseUpx=n
 #AutoIt3Wrapper_Res_CompanyName=Fabricio Zambroni
-#AutoIt3Wrapper_Res_Fileversion=4.1.2.2
-#AutoIt3Wrapper_Res_ProductVersion=4.1.2.2
+#AutoIt3Wrapper_Res_Fileversion=4.1.2.3
+#AutoIt3Wrapper_Res_ProductVersion=4.1.2.3
 #AutoIt3Wrapper_Res_LegalCopyright=Copyright © 2026 Fabricio Zambroni
 #AutoIt3Wrapper_Icon=shutdown.ico
 #AutoIt3Wrapper_Res_Description=Shutdown
@@ -352,6 +352,10 @@ Global $iTray_Stop = TrayCreateItem("STOP")
 TrayCreateItem("")
 Global $iTray_Exit = TrayCreateItem("Exit")
 
+; Show the tray menu only on right-click.
+; A normal left-click is kept free so TrayGetMsg() can restore the main window.
+TraySetClick($TRAY_CLICK_SECONDARYUP)
+
 ; =============================================================================
 ; SHOW MAIN WINDOW
 ; =============================================================================
@@ -374,7 +378,7 @@ While 1
 
 	; ---- Tray events ----
 	Switch $TMsg
-		Case $TRAY_EVENT_PRIMARYDOUBLE, $iTray_Restore
+		Case $TRAY_EVENT_PRIMARYUP, $TRAY_EVENT_PRIMARYDOUBLE, $iTray_Restore
 			_ShowMainWindow()
 		Case $iTray_Stop
 			TraySetState(9)
