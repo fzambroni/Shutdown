@@ -1,8 +1,8 @@
 #AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_UseUpx=n
 #AutoIt3Wrapper_Res_CompanyName=Fabricio Zambroni
-#AutoIt3Wrapper_Res_Fileversion=4.1.2.3
-#AutoIt3Wrapper_Res_ProductVersion=4.1.2.3
+#AutoIt3Wrapper_Res_Fileversion=4.1.2.4
+#AutoIt3Wrapper_Res_ProductVersion=4.1.2.4
 #AutoIt3Wrapper_Res_LegalCopyright=Copyright © 2026 Fabricio Zambroni
 #AutoIt3Wrapper_Icon=shutdown.ico
 #AutoIt3Wrapper_Res_Description=Shutdown
@@ -40,8 +40,13 @@ Opt("TrayAutoPause", 0)
 Opt("TrayMenuMode", 3)
 Opt("MouseCoordMode", 1)  ; Absolute screen coordinates (required for multi-monitor)
 
-
-
+; Acquire the single-instance lock before any update, file extraction or UI work.
+; Names are fixed across versions and executable names, within this Windows session.
+Global Const $g_sInstanceMutex = "Local\ShutdownPRJ.SingleInstance.6A0A84D2"
+Global Const $g_sRestoreEvent = "Local\ShutdownPRJ.RestoreWindow.6A0A84D2"
+Global $g_hInstanceMutex = 0
+Global $g_hRestoreEvent = 0
+_CheckSingleInstance()
 
 ; Skip automatic update checks when running the .au3 directly from SciTE/dev mode.
 If Not StringInStr(StringLower(@ScriptName), ".au3") Then
@@ -159,7 +164,6 @@ Global $g_iVirtH = _SysMetric($SM_CYVIRTUALSCREEN)  ; Total height across all mo
 ; =============================================================================
 _InitLog()
 ;~ _CheckRequiredFiles()
-_CheckSingleInstance()
 
 _GDIPlus_Startup()
 Global $g_hImageIcon = _GDIPlus_ImageLoadFromFile($shutdown_ico)
@@ -367,6 +371,9 @@ $g_hTimer = TimerInit()
 ; MAIN LOOP
 ; =============================================================================
 While 1
+	; A second launch only signals this event; the original instance owns its UI.
+	_CheckRestoreRequest()
+
 	Local $nMsg = GUIGetMsg($Form_Main)
 	Local $nMsg2 = GUIGetMsg($g_ahNotify[0])
 	Local $TMsg = TrayGetMsg()
@@ -648,19 +655,51 @@ Func _CheckRequiredFiles()
 EndFunc   ;==>_CheckRequiredFiles
 
 Func _CheckSingleInstance()
-	Local $aList = ProcessList(@ScriptName)
-	Local $n = 0
-	For $i = 1 To $aList[0][0]
-		If $aList[$i][0] = @ScriptName Then
-			$n += 1
-			If $n > 1 Then
-				MsgBox($MB_OK + $MB_ICONHAND + 262144, "Multiple Instances", "You cannot run multiple instances of this application.", 30)
-				_FileWriteLog($g_sLogPath, "App closed – duplicate instance.")
-				Exit
-			EndIf
-		EndIf
-	Next
+	; Create/open the auto-reset event BEFORE acquiring the mutex, so a restore
+	; request received while the first instance is still starting is not lost.
+	Local $aEvent = DllCall("kernel32.dll", "handle", "CreateEventW", _
+			"ptr", 0, "bool", False, "bool", False, "wstr", $g_sRestoreEvent)
+	If @error Then Exit 1
+	If $aEvent[0] = 0 Then Exit 1
+	$g_hRestoreEvent = $aEvent[0]
+
+	Local $aMutex = DllCall("kernel32.dll", "handle", "CreateMutexW", _
+			"ptr", 0, "bool", False, "wstr", $g_sInstanceMutex)
+	If @error Then Exit 1
+	If $aMutex[0] = 0 Then Exit 1
+	$g_hInstanceMutex = $aMutex[0]
+
+	; Atomic, non-blocking acquisition: only one process can own this mutex.
+	; WAIT_OBJECT_0 (0) or WAIT_ABANDONED (0x80) means we now own it.
+	; WAIT_TIMEOUT (0x102) means another instance is already running.
+	Local $aWait = DllCall("kernel32.dll", "dword", "WaitForSingleObject", _
+			"handle", $g_hInstanceMutex, "dword", 0)
+	If @error Then Exit 1
+	Switch $aWait[0]
+		Case 0, 0x80
+			; Keep ownership and both handles for the entire process lifetime.
+			; Windows releases them on exit, including an auto-update or crash.
+			Return
+		Case 0x102
+			; Ask the original instance to restore its own main window, then exit.
+			Local $aSignal = DllCall("kernel32.dll", "bool", "SetEvent", "handle", $g_hRestoreEvent)
+			If @error Then Exit 1
+			If Not $aSignal[0] Then Exit 1
+			Exit 0
+		Case Else
+			; Fail closed: do not start without a valid single-instance lock.
+			Exit 1
+	EndSwitch
 EndFunc   ;==>_CheckSingleInstance
+
+Func _CheckRestoreRequest()
+	; A zero-timeout wait never blocks the GUI or the countdown.
+	; The auto-reset event clears automatically when this wait consumes it.
+	Local $aWait = DllCall("kernel32.dll", "dword", "WaitForSingleObject", _
+			"handle", $g_hRestoreEvent, "dword", 0)
+	If @error Then Return
+	If $aWait[0] = 0 Then _ShowMainWindow()
+EndFunc   ;==>_CheckRestoreRequest
 
 ; =============================================================================
 ;  UI STATE HELPERS
@@ -683,18 +722,30 @@ Func _SaveRadioState()
 EndFunc   ;==>_SaveRadioState
 
 Func _RestoreRadioState()
-	GUICtrlSetState($Radio_Shutdown, RegRead("HKEY_CURRENT_USER\Software\ShutdownPRJ\", "Radio_Shutdown"))
-	GUICtrlSetState($Radio_Restart, RegRead("HKEY_CURRENT_USER\Software\ShutdownPRJ\", "Radio_Restart"))
-	GUICtrlSetState($Radio_Hibernate, RegRead("HKEY_CURRENT_USER\Software\ShutdownPRJ\", "Radio_Hibernate"))
-	GUICtrlSetState($Radio_StopTimer, RegRead("HKEY_CURRENT_USER\Software\ShutdownPRJ\", "Radio_StopTimer"))
-	GUICtrlSetState($Radio_Close, RegRead("HKEY_CURRENT_USER\Software\ShutdownPRJ\", "Radio_Close"))
-	; Default to Shutdown if nothing is saved
-	If GUICtrlRead($Radio_Shutdown) <> $GUI_CHECKED And GUICtrlRead($Radio_Restart) <> $GUI_CHECKED And _
-			GUICtrlRead($Radio_Hibernate) <> $GUI_CHECKED And GUICtrlRead($Radio_StopTimer) <> $GUI_CHECKED And _
-			GUICtrlRead($Radio_Close) <> $GUI_CHECKED Then
-		GUICtrlSetState($Radio_Shutdown, $GUI_CHECKED)
-		_SaveRadioState()
+	; Never restore a saved Shutdown action on a fresh application launch.
+	; A first launch (or missing/invalid saved action) also defaults to Stop.
+	; This is startup-only: restoring the tray window never changes a running timer.
+	Local $sKey = "HKEY_CURRENT_USER\Software\ShutdownPRJ\"
+	Local $aControls[5] = [$Radio_Shutdown, $Radio_Restart, $Radio_Hibernate, $Radio_StopTimer, $Radio_Close]
+	Local $aKeys[5] = ["Radio_Shutdown", "Radio_Restart", "Radio_Hibernate", "Radio_StopTimer", "Radio_Close"]
+	Local $iSelected = $Radio_StopTimer
+
+	; Give saved Shutdown priority over any inconsistent saved radio values.
+	If Number(RegRead($sKey, $aKeys[0])) <> $GUI_CHECKED Then
+		For $i = 1 To UBound($aControls) - 1
+			If Number(RegRead($sKey, $aKeys[$i])) = $GUI_CHECKED Then
+				$iSelected = $aControls[$i]
+				ExitLoop
+			EndIf
+		Next
 	EndIf
+
+	; Normalize the group to exactly one selected action and persist it.
+	For $i = 0 To UBound($aControls) - 1
+		GUICtrlSetState($aControls[$i], $GUI_UNCHECKED)
+	Next
+	GUICtrlSetState($iSelected, $GUI_CHECKED)
+	_SaveRadioState()
 EndFunc   ;==>_RestoreRadioState
 
 Func _UpdateActionDesc()
@@ -763,6 +814,7 @@ Func _ShowMainWindow()
 	GUISetState(@SW_SHOW, $Form_Main)
 	GUISetState(@SW_RESTORE, $Form_Main)
 	Opt("TrayIconHide", 1)
+	WinActivate($Form_Main)
 EndFunc   ;==>_ShowMainWindow
 
 Func _AppExit()
