@@ -1,8 +1,8 @@
 ﻿#AutoIt3Wrapper_UseX64=y
 #AutoIt3Wrapper_UseUpx=n
 #AutoIt3Wrapper_Res_CompanyName=Fabricio Zambroni
-#AutoIt3Wrapper_Res_Fileversion=5.0.0.0
-#AutoIt3Wrapper_Res_ProductVersion=5.0.0.0
+#AutoIt3Wrapper_Res_Fileversion=5.0.0.1
+#AutoIt3Wrapper_Res_ProductVersion=5.0.0.1
 #AutoIt3Wrapper_Res_LegalCopyright=Copyright © 2026 Fabricio Zambroni
 #AutoIt3Wrapper_Icon=shutdown.ico
 #AutoIt3Wrapper_Res_Description=Shutdown
@@ -379,11 +379,9 @@ While 1
 	$g_aMsg = GUIGetMsg(1)
 	$g_nMsg = $g_aMsg[0]
 	If $g_nMsg <> 0 Then
-		If $g_aMsg[1] = $g_hToast Then
-			_HandleToastEvent($g_nMsg)
-		Else
-			_HandleMainEvent($g_nMsg)
-		EndIf
+		; Control IDs are unique across both windows, so route by ID rather than by window handle.
+		_HandleToastEvent($g_nMsg)
+		_HandleMainEvent($g_nMsg)
 	EndIf
 
 	$g_iTrayMsg = TrayGetMsg()
@@ -1444,22 +1442,18 @@ Func _CreateToast()
 	GUICtrlSetState(-1, $GUI_DISABLE)
 	$g_idToastIcon = GUICtrlCreatePic("", 18, 16, 32, 32)
 	GUICtrlSetState(-1, $GUI_DISABLE)
-	; Invisible drag handle over the whole popup; the buttons below sit on top of it.
-	GUICtrlCreateLabel("", 0, 0, $TOAST_W, $TOAST_H, -1, $GUI_WS_EX_PARENTDRAG)
+	; Invisible drag handle over the text area only (it never overlaps the buttons).
+	GUICtrlCreateLabel("", 0, 0, $TOAST_W - 34, 88, -1, $GUI_WS_EX_PARENTDRAG)
 	GUICtrlSetBkColor(-1, $GUI_BKCOLOR_TRANSPARENT)
 
-	$g_idToastClose = GUICtrlCreateLabel("X", $TOAST_W - 30, 8, 20, 20, BitOR($SS_CENTER, $SS_CENTERIMAGE))
-	GUICtrlSetFont(-1, 9, 700, 0, "Segoe UI")
-	GUICtrlSetColor(-1, 0xC0C8D8)
-	GUICtrlSetBkColor(-1, 0x14213D)
-	$g_idToastSnooze = GUICtrlCreateLabel("Snooze +5 min", 62, 92, 130, 26, BitOR($SS_CENTER, $SS_CENTERIMAGE))
+	; Real push buttons (more reliable than clickable labels).
+	$g_idToastClose = GUICtrlCreateButton("X", $TOAST_W - 30, 6, 22, 22)
+	$g_idToastCancel = GUICtrlCreateButton("STOP - cancel the action", 14, 92, 176, 30)
 	GUICtrlSetFont(-1, 9, 700, 0, "Segoe UI")
 	GUICtrlSetColor(-1, $C_WHITE)
-	GUICtrlSetBkColor(-1, 0x2A5FA8)
-	$g_idToastCancel = GUICtrlCreateLabel("Cancel timer", 200, 92, 110, 26, BitOR($SS_CENTER, $SS_CENTERIMAGE))
+	GUICtrlSetBkColor(-1, $C_RED)
+	$g_idToastSnooze = GUICtrlCreateButton("Snooze +5 min", 198, 92, 168, 30)
 	GUICtrlSetFont(-1, 9, 700, 0, "Segoe UI")
-	GUICtrlSetColor(-1, $C_WHITE)
-	GUICtrlSetBkColor(-1, 0x9A2B2B)
 
 	; Icon (scaled to 32x32), drawn once.
 	If $g_hImageIcon Then
@@ -1475,6 +1469,16 @@ Func _CreateToast()
 			_GdiDelete($hBmpGDI)
 		EndIf
 	EndIf
+
+	; The picture controls repaint themselves over overlapping siblings unless clipped.
+	_AddClipSiblings($g_idToastPic)
+	_AddClipSiblings($g_idToastIcon)
+	_AddClipSiblings($g_idToastCancel)
+	_AddClipSiblings($g_idToastSnooze)
+	_AddClipSiblings($g_idToastClose)
+	_BringToTop($g_idToastCancel)
+	_BringToTop($g_idToastSnooze)
+	_BringToTop($g_idToastClose)
 
 	WinSetTrans($g_hToast, "", 235)
 	GUISetState(@SW_HIDE, $g_hToast)
@@ -1532,7 +1536,36 @@ Func _RenderToast($sTitle, $sHMS, $iPct, $iSecLeft)
 	_GDIPlus_StringFormatDispose($hFormat)
 	_GDIPlus_GraphicsDispose($hGfx)
 	_GDIPlus_BitmapDispose($hBmp)
+
+	; Redraw the buttons so the background picture can never leave them hidden.
+	_RedrawCtrl($g_idToastCancel)
+	_RedrawCtrl($g_idToastSnooze)
+	_RedrawCtrl($g_idToastClose)
 EndFunc   ;==>_RenderToast
+
+; Adds WS_CLIPSIBLINGS so a control is never painted over (or paints over) its neighbours.
+Func _AddClipSiblings($idCtrl)
+	Local $hCtl = GUICtrlGetHandle($idCtrl)
+	If Not $hCtl Then Return
+	Local $aStyle = DllCall("user32.dll", "long", "GetWindowLongW", "hwnd", $hCtl, "int", -16)
+	If @error Then Return
+	DllCall("user32.dll", "long", "SetWindowLongW", "hwnd", $hCtl, "int", -16, "long", BitOR($aStyle[0], 0x04000000))
+EndFunc   ;==>_AddClipSiblings
+
+; Moves a control to the top of its window's z-order (HWND_TOP = 0).
+Func _BringToTop($idCtrl)
+	Local $hCtl = GUICtrlGetHandle($idCtrl)
+	If Not $hCtl Then Return
+	; SWP_NOSIZE 0x1 | SWP_NOMOVE 0x2 | SWP_NOACTIVATE 0x10 | SWP_FRAMECHANGED 0x20
+	DllCall("user32.dll", "bool", "SetWindowPos", "hwnd", $hCtl, "hwnd", 0, "int", 0, "int", 0, "int", 0, "int", 0, "uint", 0x33)
+EndFunc   ;==>_BringToTop
+
+Func _RedrawCtrl($idCtrl)
+	Local $hCtl = GUICtrlGetHandle($idCtrl)
+	If Not $hCtl Then Return
+	; RDW_INVALIDATE 0x1 | RDW_UPDATENOW 0x100
+	DllCall("user32.dll", "bool", "RedrawWindow", "hwnd", $hCtl, "ptr", 0, "ptr", 0, "uint", 0x101)
+EndFunc   ;==>_RedrawCtrl
 
 Func _ShowToast()
 	Local $aWA = _ActiveMonitorWorkArea()
